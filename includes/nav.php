@@ -38,6 +38,9 @@ $b = BASE_URL;
                                 </a>
                             </li>
                             <li>
+                                <a class="dropdown-item <?= isActive('evidence_upload') ?>" href="<?= $b ?>/pages/user/evidence_upload.php">📎 Upload Sustainability Evidence</a>
+                            </li>
+                            <li>
                                 <a class="dropdown-item <?= isActive('certificate_history') ?>"
                                    href="<?= $b ?>/pages/calculator/certificate_history.php">
                                     📄 My Certificate History
@@ -105,6 +108,9 @@ $b = BASE_URL;
                                        href="<?= $b ?>/pages/admin/admin_feedback.php">
                                         📝 Review User Feedback
                                     </a>
+                                </li>
+                                <li>
+                                    <a class="dropdown-item <?= isActive('review_evidence') ?>" href="<?= $b ?>/pages/admin/review_evidence.php">🔍 Review Sustainability Evidence</a>
                                 </li>
                                 <li>
                                     <a class="dropdown-item <?= isActive('public_feedback') ?>"

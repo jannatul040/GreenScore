@@ -46,6 +46,11 @@ $b = BASE_URL;
     <div class="auth-wrapper">
         <div class="auth-card">
             <h2 class="text-success text-center mb-4">Login to GreenScore</h2>
+            <?php if (!empty($_SESSION['toast_error'])): ?>
+    <div class="alert alert-danger">
+        <?= nl2br(htmlspecialchars(strip_tags($_SESSION['toast_error']))) ?>
+    </div>
+<?php endif; ?>
 
             <form action="<?= $b ?>/includes/login_action.php" method="post"
                   autocomplete="on" novalidate>

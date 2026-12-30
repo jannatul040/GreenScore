@@ -56,8 +56,9 @@ if (isset($_POST['update_id'])) {
 }
 
 $levels_stmt = mysqli_prepare($link,
-    "SELECT DISTINCT award_level FROM green_calculator_results WHERE user_id = ?"
-);
+"SELECT DISTINCT award_level
+ FROM green_calculator_results
+ WHERE user_id = ? AND submitted_at >= '2026-01-01'");
 mysqli_stmt_bind_param($levels_stmt, 'i', $user_id);
 mysqli_stmt_execute($levels_stmt);
 $levels_result = mysqli_stmt_get_result($levels_stmt);
@@ -73,12 +74,14 @@ $level_filter = (isset($_GET['level']) && in_array($_GET['level'], $award_levels
 
 if ($level_filter !== '') {
     $count_stmt = mysqli_prepare($link,
-        "SELECT COUNT(*) AS total FROM green_calculator_results WHERE user_id = ? AND award_level = ?"
-    );
+"SELECT COUNT(*) AS total FROM green_calculator_results
+ WHERE user_id = ? AND award_level = ?
+ AND submitted_at >= '2026-01-01'"    );
     mysqli_stmt_bind_param($count_stmt, 'is', $user_id, $level_filter);
 } else {
     $count_stmt = mysqli_prepare($link,
-        "SELECT COUNT(*) AS total FROM green_calculator_results WHERE user_id = ?"
+        "SELECT COUNT(*) AS total FROM green_calculator_results
+ WHERE user_id = ? AND submitted_at >= '2026-01-01'"
     );
     mysqli_stmt_bind_param($count_stmt, 'i', $user_id);
 }
@@ -92,8 +95,9 @@ if ($level_filter !== '') {
         "SELECT id, submitted_at, award_level, total_score,
                 green_count, amber_count, red_count, feedback_message
          FROM green_calculator_results
-         WHERE user_id = ? AND award_level = ?
-         ORDER BY submitted_at $order LIMIT ? OFFSET ?"
+WHERE user_id = ? AND submitted_at >= '2026-01-01'AND award_level = ?
+AND submitted_at >= '2026-01-01'
+     ORDER BY submitted_at $order LIMIT ? OFFSET ?"
     );
     mysqli_stmt_bind_param($data_stmt, 'isii', $user_id, $level_filter, $entries_per_page, $offset);
 } else {

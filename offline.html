@@ -1,0 +1,42 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#198754">
+    <title>Offline - GreenScore</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f8f5;
+            color: #234;
+            text-align: center;
+            padding: 60px 20px;
+        }
+        .card {
+            max-width: 450px;
+            margin: auto;
+            padding: 35px;
+            background: white;
+            border-radius: 16px;
+        }
+        h1 { color: #198754; }
+        button {
+            background: #198754;
+            color: white;
+            border: 0;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>GreenScore</h1>
+        <h2>You are currently offline</h2>
+        <p>Please check your internet connection and try again.</p>
+        <button onclick="location.reload()">Try Again</button>
+    </div>
+</body>
+</html>

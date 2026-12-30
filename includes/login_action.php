@@ -1,103 +1,79 @@
+
 <?php
 require_once __DIR__ . '/init.php';
-require_once 'connect_db.php';
-require_once 'login_tools.php';
+require_once __DIR__ . '/connect_db.php';
 
-$errors = [];
+function loginFail($message) {
+    $_SESSION['login_error'] = $message;
+    header('Location: ' . BASE_URL . '/pages/auth/login.php');
+    exit();
+}
 
+// Check request method
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ' . BASE_URL . '/pages/auth/login.php');
     exit();
 }
 
-if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
-    $errors[] = 'Invalid CSRF token.';
+// Check CSRF token
+if (
+    !isset($_POST['csrf_token'], $_SESSION['csrf_token']) ||
+    !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])
+) {
+    loginFail('Your session expired. Please refresh the page and try again.');
 }
 
-$email    = trim($_POST['email']    ?? '');
-$password = trim($_POST['password'] ?? '');
+// Get form values
+$email = strtolower(trim($_POST['email'] ?? ''));
+$password = $_POST['password'] ?? '';
 
-if (empty($email))    $errors[] = 'Email is required.';
-if (empty($password)) $errors[] = 'Password is required.';
+if ($email === '' || $password === '') {
+    loginFail('Please enter both email and password.');
+}
 
-// ── Rate limiting ────────────────────────────────────────────
-// Block an IP that has 5+ failed attempts in the last 15 minutes
-$ip           = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-$window       = 15 * 60; // 15 minutes in seconds
-$max_attempts = 5;
-$locked_out   = false;
+// Check database connection
+if (!isset($link) || !$link) {
+    error_log('GreenScore: Database connection failed.');
+    loginFail('Database connection failed. Please try again later.');
+}
 
-if (empty($errors)) {
-    $stmt = mysqli_prepare($link,
-        "SELECT COUNT(*) AS attempts
-         FROM login_attempts
-         WHERE ip_address = ?
-           AND attempted_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)"
+try {
+    // Find account
+    $stmt = mysqli_prepare(
+        $link,
+        "SELECT id, username, email, password, role
+         FROM new_users
+         WHERE email = ?"
     );
-    mysqli_stmt_bind_param($stmt, 'si', $ip, $window);
+
+    mysqli_stmt_bind_param($stmt, 's', $email);
     mysqli_stmt_execute($stmt);
-    $row      = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
-    $attempts = (int) ($row['attempts'] ?? 0);
+
+    $result = mysqli_stmt_get_result($stmt);
+    $user = mysqli_fetch_assoc($result);
+
     mysqli_stmt_close($stmt);
 
-    if ($attempts >= $max_attempts) {
-        $locked_out = true;
-        $errors[]   = 'Too many failed login attempts. Please wait 15 minutes before trying again.';
+    // Check account and password
+    if (!$user || !password_verify($password, $user['password'])) {
+        loginFail('Incorrect email or password.');
     }
+
+    // Login successful
+    session_regenerate_id(true);
+
+    $_SESSION['user_id'] = $user['id'];
+    $_SESSION['username'] = $user['username'];
+    $_SESSION['email'] = $user['email'];
+    $_SESSION['role'] = $user['role'];
+
+    mysqli_close($link);
+
+    header('Location: ' . BASE_URL . '/index.php');
+    exit();
+
+} catch (Throwable $e) {
+    error_log('GreenScore login error: ' . $e->getMessage());
+
+    loginFail('A server error occurred during login. Please try again.');
 }
-
-// ── Validate credentials ─────────────────────────────────────
-if (empty($errors) && !$locked_out) {
-    [$is_valid, $user_data] = validate($link, $email, $password);
-
-    if ($is_valid) {
-        // Clear login attempts for this IP on successful login
-        $stmt = mysqli_prepare($link,
-            "DELETE FROM login_attempts WHERE ip_address = ?"
-        );
-        mysqli_stmt_bind_param($stmt, 's', $ip);
-        mysqli_stmt_execute($stmt);
-        mysqli_stmt_close($stmt);
-
-        // Regenerate session ID immediately on login — prevents session fixation
-        session_regenerate_id(true);
-
-        $_SESSION['user_id']  = $user_data['id'];
-        $_SESSION['username'] = $user_data['username'];
-        $_SESSION['email']    = $user_data['email'];
-        $_SESSION['role']     = $user_data['role'];
-
-        mysqli_close($link);
-        header('Location: ' . BASE_URL . '/index.php');
-        exit();
-
-    } else {
-        // Record the failed attempt
-        $stmt = mysqli_prepare($link,
-            "INSERT INTO login_attempts (ip_address, email) VALUES (?, ?)"
-        );
-        mysqli_stmt_bind_param($stmt, 'ss', $ip, $email);
-        mysqli_stmt_execute($stmt);
-        mysqli_stmt_close($stmt);
-
-        // Warn user how many attempts remain
-        $stmt = mysqli_prepare($link,
-            "SELECT COUNT(*) AS attempts
-             FROM login_attempts
-             WHERE ip_address = ?
-               AND attempted_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)"
-        );
-        mysqli_stmt_bind_param($stmt, 'si', $ip, $window);
-        mysqli_stmt_execute($stmt);
-        $new_count = (int) mysqli_fetch_assoc(mysqli_stmt_get_result($stmt))['attempts'];
-        mysqli_stmt_close($stmt);
-        $_SESSION['login_attempts_left'] = $max_attempts - $new_count;
-
-        $errors = $user_data;
-    }
-}
-
-mysqli_close($link);
-$_SESSION['login_error'] = implode('<br>', $errors);
-header('Location: ' . BASE_URL . '/pages/auth/login.php');
-exit();

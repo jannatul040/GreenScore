@@ -16,7 +16,7 @@ $stmt = mysqli_prepare($link,
         SUM(green_count)   AS green,
         SUM(donation_cost) AS donation
      FROM green_calculator_results
-     WHERE user_id = ?"
+     WHERE user_id = ? AND submitted_at >= '2026-01-01'"
 );
 mysqli_stmt_bind_param($stmt, 'i', $user_id);
 mysqli_stmt_execute($stmt);
@@ -77,6 +77,69 @@ $badgeText = match ($badgeSlug) {
     'green_starter'              => "Great start — keep growing green habits! 🌱",
     default                      => "Welcome to your green journey! Let's grow together. 🌱✨",
 };
+// Baseline vs Latest Assessment Comparison (2026 onwards)
+$comparisonStmt = mysqli_prepare($link,
+    "SELECT
+        (SELECT COUNT(*)
+         FROM green_calculator_results
+         WHERE user_id = ? AND submitted_at >= '2026-01-01'
+        ) AS assessment_count,
+
+        (SELECT total_score
+         FROM green_calculator_results
+         WHERE user_id = ? AND submitted_at >= '2026-01-01'
+         ORDER BY submitted_at ASC, id ASC
+         LIMIT 1
+        ) AS baseline_score,
+
+        (SELECT total_score
+         FROM green_calculator_results
+         WHERE user_id = ? AND submitted_at >= '2026-01-01'
+         ORDER BY submitted_at DESC, id DESC
+         LIMIT 1
+        ) AS latest_score"
+);
+
+mysqli_stmt_bind_param(
+    $comparisonStmt, 'iii',
+    $user_id, $user_id, $user_id
+);
+
+mysqli_stmt_execute($comparisonStmt);
+
+$comparison = mysqli_fetch_assoc(
+    mysqli_stmt_get_result($comparisonStmt)
+);
+
+$assessmentCount = (int) $comparison['assessment_count'];
+$baselineScore   = (int) ($comparison['baseline_score'] ?? 0);
+$latestScore     = (int) ($comparison['latest_score'] ?? 0);
+$scoreDifference = $latestScore - $baselineScore;
+
+mysqli_stmt_close($comparisonStmt);$evidenceList = [];
+
+$evidenceStmt = mysqli_prepare($link,
+    "SELECT
+        ae.original_name,
+        ae.category_key,
+        ae.status,
+        ae.admin_note,
+        ae.uploaded_at
+     FROM assessment_evidence ae
+     WHERE ae.user_id = ?
+     ORDER BY ae.uploaded_at DESC"
+);
+
+mysqli_stmt_bind_param($evidenceStmt, 'i', $user_id);
+mysqli_stmt_execute($evidenceStmt);
+
+$evidenceResult = mysqli_stmt_get_result($evidenceStmt);
+
+while ($evidenceRow = mysqli_fetch_assoc($evidenceResult)) {
+    $evidenceList[] = $evidenceRow;
+}
+
+mysqli_stmt_close($evidenceStmt);
 include ROOT_PATH . '/includes/nav.php';
 ?>
 <!DOCTYPE html>
@@ -112,6 +175,112 @@ include ROOT_PATH . '/includes/nav.php';
             <span class="text-success">Level <?= $badgeLevel ?> — <?= $badge ?></span>
         </p>
     </div>
+<!-- Year-over-Year / Baseline Comparison -->
+<div class="card-bg p-4 shadow mb-5" style="color: #333;">
+    <h3 class="text-success mb-3">📊 Sustainability Score Comparison</h3>
+
+    <?php if ($assessmentCount >= 2): ?>
+
+        <div class="row text-center">
+            <div class="col-md-4 mb-3">
+                <h6 class="text-secondary">Baseline Score</h6>
+                <h2><?= $baselineScore ?></h2>
+            </div>
+
+            <div class="col-md-4 mb-3">
+                <h6 class="text-secondary">Latest Score</h6>
+                <h2 class="text-success"><?= $latestScore ?></h2>
+            </div>
+
+            <div class="col-md-4 mb-3">
+                <h6 class="text-secondary">Score Difference</h6>
+                <h2 class="<?= $scoreDifference >= 0 ? 'text-success' : 'text-danger' ?>">
+                    <?= $scoreDifference > 0 ? '+' : '' ?><?= $scoreDifference ?>
+                </h2>
+            </div>
+        </div>
+
+        <p class="text-center mb-0">
+            <?php if ($scoreDifference > 0): ?>
+                Your sustainability score has improved!
+            <?php elseif ($scoreDifference < 0): ?>
+                Your sustainability score has decreased. Keep improving!
+            <?php else: ?>
+                Your sustainability score has remained the same.
+            <?php endif; ?>
+        </p>
+
+    <?php elseif ($assessmentCount === 1): ?>
+
+        <p class="mb-0">
+            You have completed one assessment. Complete another assessment
+            to see your score improvement.
+        </p>
+
+    <?php else: ?>
+
+        <p class="mb-0">
+            No assessment data is available for 2026 onwards.
+        </p>
+
+    <?php endif; ?>
+</div><div class="card-bg p-4 shadow mb-5" style="color: #333;">
+    <h3 class="text-success mb-3">📁 Evidence Verification</h3>
+
+    <?php if (empty($evidenceList)): ?>
+        <p class="text-secondary mb-0">
+            You have not uploaded any evidence yet.
+        </p>
+    <?php else: ?>
+
+        <div class="table-responsive">
+            <table class="table table-bordered table-hover align-middle">
+                <thead class="table-success">
+                    <tr>
+                        <th>Evidence</th>
+                        <th>Category</th>
+                        <th>Status</th>
+                        <th>Admin Note</th>
+                        <th>Upload Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($evidenceList as $evidence): ?>
+                        <tr>
+                            <td>
+                                <?= htmlspecialchars($evidence['original_name']) ?>
+                            </td>
+                            <td>
+                                <?= htmlspecialchars($evidence['category_key']) ?>
+                            </td>
+                            <td>
+                                <?php
+                                $status = $evidence['status'];
+
+                                $statusClass = match ($status) {
+                                    'approved' => 'success',
+                                    'rejected' => 'danger',
+                                    default => 'warning'
+                                };
+                                ?>
+                                <span class="badge bg-<?= $statusClass ?>">
+                                    <?= htmlspecialchars(ucfirst($status)) ?>
+                                </span>
+                            </td>
+                            <td>
+                                <?= htmlspecialchars($evidence['admin_note'] ?? 'No note') ?>
+                            </td>
+                            <td>
+                                <?= htmlspecialchars($evidence['uploaded_at']) ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+
+    <?php endif; ?>
+</div>
 
     <!-- Action buttons -->
     <div class="text-center d-flex flex-wrap justify-content-center gap-3">

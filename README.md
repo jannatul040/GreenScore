@@ -36,7 +36,7 @@ The platform includes a community tip board, a user feedback system, a secure co
 | Feature | Description |
 |---|---|
 | 🔐 Authentication | Registration, login, logout, password reset, session-based role management |
-| 🧮 Green Calculator | 10-category assessment rated RED / AMBER / GREEN — score out of 100 |
+| 🧮 Green Calculator | 10-category RED / AMBER / GREEN assessment with configurable weighted scoring and historical baseline adjustment |
 | 🏅 14 Badge Levels | Progressive badges from Green Starter to Champion of Sustainability |
 | 📄 Certificates | Gold / Silver / Bronze / Participation — real submission date, company name, certificate ref number, print-to-PDF |
 | 📜 Certificate History | Responsive card layout — colour-coded by award, score bar, filter by level, sort by date |
@@ -87,7 +87,7 @@ Security was a core design priority throughout development:
 
 ## Database
 
-Six tables with foreign key constraints and cascading deletes:
+Core application tables plus adaptive-assessment tables with foreign key constraints:
 
 | Table | Purpose |
 |---|---|
@@ -97,6 +97,9 @@ Six tables with foreign key constraints and cascading deletes:
 | `feedback` | Messages, admin responses, public visibility flag |
 | `credit_cards` | Saved card details per user |
 | `login_attempts` | IP-based rate limiting records |
+| `assessment_category_config` | Configurable weights and RED/AMBER/GREEN point values for the ten categories |
+| `assessment_category_answers` | Per-category answers saved for every assessment, enabling historical comparisons |
+| `assessment_score_details` | Raw weighted score, previous baseline, trend adjustment, and scoring version |
 
 The full schema with seed data is available at [`database/gradedunit.sql`](database/gradedunit.sql).
 
@@ -145,7 +148,7 @@ The full schema with seed data is available at [`database/gradedunit.sql`](datab
 
 ## Testing
 
-**42 tests — 63 assertions — all passing**
+**Original documented baseline: 42 tests / 63 assertions (not yet independently re-run). Eight adaptive-scoring tests have now been added; the complete suite still needs verification in the project environment.**
 
 | Test Class | What it covers |
 |---|---|
@@ -153,6 +156,7 @@ The full schema with seed data is available at [`database/gradedunit.sql`](datab
 | `GreenCalculatorTest` | All 4 award thresholds by boundary value, all-green/amber/red scoring, shortfall and cost |
 | `CommunityTipsTest` | Message validation, trimming, HTML escaping, auth guard, ownership check, pagination |
 | `PaymentTest` | Cost from shortfall, clamping (min/max), formatting, float conversion, post-payment state |
+| `AdaptiveScoringTest` | Configurable category weights, RED/AMBER/GREEN scoring, historical baseline adjustment, invalid answers |
 
 A `fake_login_tools.php` helper simulates authenticated session state for testing protected routes without a live database connection.
 
@@ -161,6 +165,15 @@ php phpunit.phar --testdox --colors=never
 ```
 
 ---
+
+
+## Adaptive Scoring (new)
+
+GreenScore now supports configurable weighted scoring for all ten assessment categories. The `assessment_category_config` table stores each category's weight and RED / AMBER / GREEN point values. Every new assessment stores its ten category answers in `assessment_category_answers`.
+
+When a user has a previous complete assessment, the scoring engine compares the new weighted score with that historical baseline. The trend adjustment is 10% of the score difference, capped at -5 to +5 points; the final score remains within 0–100. The raw score, baseline, adjustment, and scoring version are stored separately in `assessment_score_details`, preserving compatibility with existing certificate and history pages.
+
+**Migration:** Back up the database, then import `database/migrations/2026_11_05_adaptive_scoring.sql` in phpMyAdmin. See [`README_ADAPTIVE_SCORING.md`](README_ADAPTIVE_SCORING.md) for the formula and setup steps. Historical records created before this migration do not contain category-level answers; the first new assessment therefore establishes the baseline for subsequent comparisons.
 
 ## ⚙️ Installation
 

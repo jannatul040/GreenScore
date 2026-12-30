@@ -1,8 +1,8 @@
-# ── Error pages ──────────────────────────────────────────────
+﻿# â”€â”€ Error pages â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 ErrorDocument 404 /GreenScore/404.php
 ErrorDocument 403 /GreenScore/403.php
 
-# ── Security headers (backup for servers without PHP) ────────
+# â”€â”€ Security headers (backup for servers without PHP) â”€â”€â”€â”€â”€â”€â”€â”€
 <IfModule mod_headers.c>
     Header always set X-Frame-Options "DENY"
     Header always set X-Content-Type-Options "nosniff"
@@ -11,16 +11,16 @@ ErrorDocument 403 /GreenScore/403.php
     Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
 </IfModule>
 
-# ── Hide server info ──────────────────────────────────────────
+# â”€â”€ Hide server info â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 ServerSignature Off
 
-# ── Block direct access to sensitive files ────────────────────
-<FilesMatch "\.(sql|log|env|json|lock|phar)$">
+# â”€â”€ Block direct access to sensitive files â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+<FilesMatch "^(?!manifest\.json$).*\.(sql|log|env|json|lock|phar)$">
     Order allow,deny
     Deny from all
 </FilesMatch>
 
-# ── Block access to includes folder directly ──────────────────
+# â”€â”€ Block access to includes folder directly â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteCond %{REQUEST_METHOD} !POST

@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../includes/init.php';
 require_once ROOT_PATH . '/includes/connect_db.php';
+require_once ROOT_PATH . '/includes/scoring_engine.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: ' . BASE_URL . '/pages/auth/login.php');
@@ -12,6 +13,10 @@ $show_modal = false;
 $award = $emoji = $message = '';
 $total = $shortfall = $cost = 0;
 $green = $amber = $red = 0;
+$rawScore = $baselineScore = null;
+$trendAdjustment = 0.0;
+$scoringSetupError = '';
+$scoreBreakdown = null;
 
 $measures = [
     "Waste Reduction",
@@ -39,49 +44,140 @@ $explanations = [
     "Transparency and Reporting"      => "Evaluates how openly a company communicates its environmental impact, targets, and progress.\n\nExamples: Annual sustainability reports (GRI, CDP standards), greenhouse gas inventories, science-based targets.\n\nImpact: Builds stakeholder trust and drives internal accountability.",
 ];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
-    foreach ($measures as $index => $m) {
-        $score  = intval($_POST["measure_$index"]);
-        $total += $score;
-        if ($score === 10)    $green++;
-        elseif ($score === 5) $amber++;
-        else                  $red++;
+$categoryKeys = [
+    'waste_reduction',
+    'renewable_energy_usage',
+    'water_conservation',
+    'sustainable_supply_chain',
+    'eco_friendly_products_services',
+    'energy_efficient_infrastructure',
+    'transportation_sustainability',
+    'community_engagement',
+    'carbon_offsetting',
+    'transparency_reporting',
+];
+
+$categoryConfig = [];
+try {
+    $configResult = mysqli_query($link,
+        "SELECT category_key, weight, red_points, amber_points, green_points
+         FROM assessment_category_config WHERE is_active = 1"
+    );
+    while ($configRow = mysqli_fetch_assoc($configResult)) {
+        $categoryConfig[$configRow['category_key']] = $configRow;
+    }
+    if (count($categoryConfig) !== 10) {
+        $scoringSetupError = 'Adaptive scoring is not configured yet. Please import database/migrations/2026_11_05_adaptive_scoring.sql in phpMyAdmin.';
+    }
+} catch (mysqli_sql_exception $e) {
+    $scoringSetupError = 'The adaptive scoring database migration has not been applied. Please import database/migrations/2026_11_05_adaptive_scoring.sql in phpMyAdmin.';
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit']) && $scoringSetupError === '') {
+    if (!hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'] ?? '')) {
+        http_response_code(403);
+        exit('Invalid security token. Please refresh the page and try again.');
     }
 
-    $shortfall = 100 - $total;
-    $cost      = $shortfall * 10;
-
-    if ($total >= 80) {
-        $award = "Certificate of Gold 🥇"; $emoji = "🥇";
-        $message = "Outstanding! You're leading the way in sustainability.";
-    } elseif ($total >= 65) {
-        $award = "Certificate of Silver 🥈"; $emoji = "🥈";
-        $message = "Great job! You're making a positive environmental impact.";
-    } elseif ($total > 50) {
-        $award = "Certificate of Bronze 🥉"; $emoji = "🥉";
-        $message = "Nice effort! Keep building sustainable habits.";
-    } else {
-        $award = "Certificate of Participation 👏";
-        if ($total >= 41)     { $emoji = "🌟"; $message = "You're almost there! Just a few more changes will go a long way."; }
-        elseif ($total >= 26) { $emoji = "💪"; $message = "You're making progress. Small steps matter — keep going!"; }
-        else                  { $emoji = "🌱"; $message = "Every journey starts somewhere — you've taken that first step!"; }
+    $selections = [];
+    foreach ($measures as $index => $measure) {
+        $level = strtoupper(trim((string) ($_POST["measure_$index"] ?? '')));
+        if (!in_array($level, ['RED', 'AMBER', 'GREEN'], true)) {
+            http_response_code(422);
+            exit('Please select a valid level for all ten assessment categories.');
+        }
+        $selections[$categoryKeys[$index]] = $level;
     }
 
-    $user_id = $_SESSION['user_id'];
-    $stmt    = mysqli_prepare($link,
-        "INSERT INTO green_calculator_results
-            (user_id, total_score, green_count, amber_count, red_count,
-             award_level, emoji, feedback_message, shortfall, donation_cost, submitted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+    // The latest completed assessment is the entity's historical baseline.
+    $user_id = (int) $_SESSION['user_id'];
+    $baseline = null;
+    $baselineResultId = null;
+    $baselineStmt = mysqli_prepare($link,
+        "SELECT id FROM green_calculator_results WHERE user_id = ? ORDER BY submitted_at DESC, id DESC LIMIT 1"
     );
-    mysqli_stmt_bind_param($stmt, 'iiiissssis',
-        $user_id, $total, $green, $amber, $red,
-        $award, $emoji, $message, $shortfall, $cost
-    );
-    mysqli_stmt_execute($stmt);
-    $last_cert_id = mysqli_insert_id($link);
-    mysqli_stmt_close($stmt);
-    $show_modal = true;
+    mysqli_stmt_bind_param($baselineStmt, 'i', $user_id);
+    mysqli_stmt_execute($baselineStmt);
+    $baselineRow = mysqli_fetch_assoc(mysqli_stmt_get_result($baselineStmt));
+    mysqli_stmt_close($baselineStmt);
+
+    if ($baselineRow) {
+        $baselineResultId = (int) $baselineRow['id'];
+        $answerStmt = mysqli_prepare($link,
+            "SELECT category_key, selected_level FROM assessment_category_answers WHERE result_id = ? AND user_id = ?"
+        );
+        mysqli_stmt_bind_param($answerStmt, 'ii', $baselineResultId, $user_id);
+        mysqli_stmt_execute($answerStmt);
+        $answerResult = mysqli_stmt_get_result($answerStmt);
+        $baseline = [];
+        while ($answerRow = mysqli_fetch_assoc($answerResult)) {
+            $baseline[$answerRow['category_key']] = $answerRow['selected_level'];
+        }
+        mysqli_stmt_close($answerStmt);
+        if (count($baseline) !== 10) {
+            $baseline = null; // Older records did not store category-level answers.
+        }
+    }
+
+    try {
+        $scoreBreakdown = GreenScoreScoringEngine::calculate($selections, $categoryConfig, $baseline);
+        $rawScore = $scoreBreakdown['raw_score'];
+        $baselineScore = $scoreBreakdown['baseline_score'];
+        $trendAdjustment = $scoreBreakdown['trend_adjustment'];
+        $total = $scoreBreakdown['total_score'];
+        $green = $scoreBreakdown['green_count'];
+        $amber = $scoreBreakdown['amber_count'];
+        $red = $scoreBreakdown['red_count'];
+
+        [$award, $emoji, $message] = GreenScoreScoringEngine::getAward($total);
+        $shortfall = 100 - $total;
+        $cost = $shortfall * 10;
+
+        mysqli_begin_transaction($link);
+        $stmt = mysqli_prepare($link,
+            "INSERT INTO green_calculator_results
+                (user_id, total_score, green_count, amber_count, red_count,
+                 award_level, emoji, feedback_message, shortfall, donation_cost, submitted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+        );
+        mysqli_stmt_bind_param($stmt, 'iiiiisssid',
+            $user_id, $total, $green, $amber, $red,
+            $award, $emoji, $message, $shortfall, $cost
+        );
+        mysqli_stmt_execute($stmt);
+        $last_cert_id = mysqli_insert_id($link);
+        mysqli_stmt_close($stmt);
+
+        $detailStmt = mysqli_prepare($link,
+            "INSERT INTO assessment_score_details (result_id, raw_score, baseline_score, trend_adjustment, scoring_version)
+             VALUES (?, ?, ?, ?, 'adaptive-v1')"
+        );
+        mysqli_stmt_bind_param($detailStmt, 'iddd', $last_cert_id, $rawScore, $baselineScore, $trendAdjustment);
+        mysqli_stmt_execute($detailStmt);
+        mysqli_stmt_close($detailStmt);
+
+        $categoryStmt = mysqli_prepare($link,
+            "INSERT INTO assessment_category_answers (result_id, user_id, category_key, selected_level, points, weight)
+             VALUES (?, ?, ?, ?, ?, ?)"
+        );
+        foreach ($scoreBreakdown['categories'] as $key => $details) {
+            $level = $details['level'];
+            $points = $details['points'];
+            $weight = $details['weight'];
+            mysqli_stmt_bind_param($categoryStmt, 'iissdd',
+                $last_cert_id, $user_id, $key, $level, $points, $weight
+            );
+            mysqli_stmt_execute($categoryStmt);
+        }
+        mysqli_stmt_close($categoryStmt);
+        mysqli_commit($link);
+        $show_modal = true;
+    } catch (Throwable $e) {
+        mysqli_rollback($link);
+        error_log('GreenScore adaptive assessment failed: ' . $e->getMessage());
+        http_response_code(500);
+        exit('The assessment could not be saved. Please try again or contact the administrator.');
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -109,6 +205,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
             <div class="col-md-8">
                 <h1 class="text-success mb-4">🌿 Green Calculator</h1>
                 <p class="lead">Evaluate your sustainability impact by selecting your practices below.</p>
+                <?php if ($scoringSetupError !== ''): ?>
+                    <div class="alert alert-warning" role="alert"><?= htmlspecialchars($scoringSetupError) ?></div>
+                <?php endif; ?>
                 <form method="POST">
                     <input type="hidden" name="csrf_token"
                            value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
@@ -125,9 +224,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
                             </label>
                             <select class="form-control" name="measure_<?= $index ?>" required>
                                 <option value="">-- Select Level --</option>
-                                <option value="10">🟢 Green (Excellent)</option>
-                                <option value="5">🟠 Amber (Moderate)</option>
-                                <option value="0">🔴 Red (Not Implemented)</option>
+                                <option value="GREEN">🟢 Green (Excellent)</option>
+                                <option value="AMBER">🟠 Amber (Moderate)</option>
+                                <option value="RED">🔴 Red (Not Implemented)</option>
                             </select>
                         </div>
 
@@ -147,7 +246,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
                         </div>
                     <?php endforeach; ?>
 
-                    <button class="btn btn-success btn-block mt-3" name="submit">
+                    <button class="btn btn-success btn-block mt-3" name="submit" <?= $scoringSetupError !== '' ? 'disabled' : '' ?>>
                         Calculate My Score 🌍
                     </button>
                     <div class="mt-3">
@@ -161,9 +260,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
                 <div class="card shadow-sm p-3">
                     <h5 class="mb-3 text-center">Legend</h5>
                     <ul class="list-unstyled mb-3">
-                        <li>🟢 <strong>Green</strong> = 10 points</li>
-                        <li>🟠 <strong>Amber</strong> = 5 points</li>
-                        <li>🔴 <strong>Red</strong>  = 0 points</li>
+                        <li>🟢 <strong>Green</strong> = configurable points</li>
+                        <li>🟠 <strong>Amber</strong> = configurable points</li>
+                        <li>🔴 <strong>Red</strong> = configurable points</li>
+                        <li>⚖️ Category weights are configurable</li>
                     </ul>
                     <hr>
                     <h6 class="text-center mb-2">Awards:</h6>
@@ -198,6 +298,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit'])) {
             </div>
             <div class="modal-body">
                 <p><strong>Your Score:</strong> <?= $total ?> / 100</p>
+                <?php if ($rawScore !== null): ?>
+                    <div class="alert alert-light border">
+                        <div><strong>Weighted score:</strong> <?= number_format($rawScore, 2) ?> / 100</div>
+                        <?php if ($baselineScore !== null): ?>
+                            <div><strong>Previous assessment baseline:</strong> <?= number_format($baselineScore, 2) ?> / 100</div>
+                            <div><strong>History adjustment:</strong> <?= $trendAdjustment > 0 ? '+' : '' ?><?= number_format($trendAdjustment, 2) ?> points</div>
+                        <?php else: ?>
+                            <div class="small text-muted">This is your baseline assessment. Complete another assessment to enable historical comparison.</div>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
                 <p><?= htmlspecialchars($message) ?></p>
 
                 <div class="mb-3">

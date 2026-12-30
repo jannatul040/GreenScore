@@ -4,9 +4,9 @@
 session_set_cookie_params([
     'lifetime' => 0,           // Cookie expires when browser closes
     'path'     => '/',
-    'secure'   => false,       // Set to true when served over HTTPS
+   'secure' => true,       // Set to true when served over HTTPS
     'httponly' => true,        // JavaScript cannot access the session cookie
-    'samesite' => 'Strict',    // Cookie not sent on cross-site requests (CSRF layer)
+   'samesite' => 'Lax',   // Cookie not sent on cross-site requests (CSRF layer)
 ]);
 
 if (session_status() === PHP_SESSION_NONE) {
